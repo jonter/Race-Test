@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Runner</title>
+    <!-- Подключаем стили Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Подключаем шрифт для неонового стиля -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #05010a; /* Темный фон */
+            font-family: 'Orbitron', sans-serif;
+            touch-action: none; /* Отключаем системные жесты для мобильных */
+            user-select: none;
+        }
+
+        #game-ui {
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.8);
+        }
+
+        /* Неоновая кнопка */
+        .neon-btn {
+            background: transparent;
+            color: #0ff;
+            border: 2px solid #0ff;
+            box-shadow: 0 0 10px #0ff, inset 0 0 10px #0ff;
+            transition: all 0.2s;
+        }
+        .neon-btn:hover, .neon-btn:active {
+            background: #0ff;
+            color: #000;
+            box-shadow: 0 0 20px #0ff, inset 0 0 20px #0ff;
+        }
+    </style>
+</head>
+<body class="text-white h-screen w-screen relative flex items-center justify-center">
+
+    <!-- Игровой холст -->
+    <canvas id="gameCanvas" class="absolute inset-0 w-full h-full z-0"></canvas>
+
+    <!-- Игровой интерфейс -->
+    <div id="game-ui" class="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-6">
+        <div class="flex justify-between items-start w-full">
+            <div class="text-xl md:text-3xl text-cyan-400 font-bold tracking-widest">
+                СЧЕТ: <span id="scoreDisplay">0</span>
+            </div>
+            <div class="text-sm md:text-xl text-fuchsia-500 font-bold tracking-widest">
+                РЕКОРД: <span id="highScoreDisplay">0</span>
+            </div>
+        </div>
+
+        <!-- Подсказки управления для мобильных и ПК -->
+        <div id="controls-hint" class="flex justify-between w-full opacity-30 text-xs md:text-sm text-cyan-200">
+            <div class="w-1/2 text-left">
+                [ВНИЗ] или удержание ЛЕВОЙ стороны - Присесть
+            </div>
+            <div class="w-1/2 text-right">
+                [ПРОБЕЛ] или ПРАВАЯ сторона - Прыжок
+            </div>
+        </div>
+    </div>
+
+    <!-- Стартовый экран / Экран проигрыша -->
+    <div id="overlay" class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm transition-opacity duration-300">
+        <h1 id="titleText" class="text-5xl md:text-7xl font-black text-cyan-400 mb-2 drop-shadow-[0_0_15px_rgba(0,255,255,1)]">NEON RUNNER</h1>
+        <p id="gameOverScore" class="text-2xl text-fuchsia-500 mb-8 hidden">Счет: <span id="finalScore">0</span></p>
+        
+        <button id="startBtn" class="neon-btn font-bold py-4 px-10 text-xl rounded-md pointer-events-auto cursor-pointer uppercase tracking-widest">
+            Старт
+        </button>
+    </div>
+
+    <script>
+        // Инициализация Canvas
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Элементы
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const highScoreDisplay = document.getElementById('highScoreDisplay');
+        const overlay = document.getElementById('overlay');
+        const startBtn = document.getElementById('startBtn');
+        const titleText = document.getElementById('titleText');
+        const gameOverScore = document.getElementById('gameOverScore');
+        const finalScore = document.getElementById('finalScore');
+        const controlsHint = document.getElementById('controls-hint');
+
+        // Изображение автомобиля
+        const carImage = new Image();
+        carImage.crossOrigin = "Anonymous"; // Разрешаем CORS для обработки пикселей
+        // Используем предоставленный URL.
+        carImage.src = 'https://raw.githubusercontent.com/jonter/Race-Test/refs/heads/main/Gemini_Generated_Image_irv9chirv9chirv9-clean%20(1).png';
+
+        // Глобальные переменные для размеров машины. Будут пересчитаны после загрузки изображения.
+        let carNormalWidth = 100; // Значение по умолчанию
+        let carNormalHeight = 75; // Увеличили в 1.5 раза (было 50)
+        let carDuckHeight = 45;   // Высота при приседании (75 * 0.6)
+
+        // Холст для обработанного изображения (без черного фона)
+        let processedCarCanvas = document.createElement('canvas');
+
+        // Обработчик загрузки изображения для сохранения пропорций и удаления фона
+        carImage.onload = function() {
+            // Вычисляем соотношение сторон изображения
+            const aspectRatio = carImage.naturalWidth / carImage.naturalHeight;
+            
+            // Пересчитываем ширину на основе желаемой высоты, чтобы сохранить пропорции
+            carNormalWidth = carNormalHeight * aspectRatio;
+            
+            // Высота при приседании - примерно 60% от обычной высоты
+            carDuckHeight = carNormalHeight * 0.6;
+
+            // --- Программное удаление черного фона ---
+            processedCarCanvas.width = carImage.naturalWidth;
+            processedCarCanvas.height = carImage.naturalHeight;
+            const pCtx = processedCarCanvas.getContext('2d');
+            pCtx.drawImage(carImage, 0, 0);
+            
+            try {
+                // Получаем данные пикселей
+                const imgData = pCtx.getImageData(0, 0, processedCarCanvas.width, processedCarCanvas.height);
+                const data = imgData.data;
+                
+                // Проходим по всем пикселям
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i];
+                    const g = data[i+1];
+                    const b = data[i+2];
+                    
+                    // Если пиксель очень темный (почти черный), делаем его прозрачным (alpha = 0)
+                    if (r < 25 && g < 25 && b < 25) {
+                        data[i+3] = 0; 
+                    }
+                }
+                // Записываем измененные пиксели обратно
+                pCtx.putImageData(imgData, 0, 0);
+            } catch (e) {
+                console.warn("CORS не позволяет обработать пиксели, используем оригинал", e);
+                // Если возникла ошибка CORS, fallback на оригинальное изображение
+                processedCarCanvas = carImage; 
+            }
+
+            // Если игра еще не началась, можно перерисовать начальный кадр с правильными размерами, если нужно
+            if (!isPlaying && !animationId && background) {
+                background.draw();
+            }
+        };
+
+        // Игровые переменные
+        let frames = 0;
+        let score = 0;
+        let highScore = 0;
+        let gameSpeed = 6;
+        let baseSpeed = 6;
+        let isPlaying = false;
+        let animationId;
+
+        // Новые переменные для эффектов
+        let isCrashed = false;
+        let smokeParticles = [];
+        let explosionParticles = [];
+        let hasShook67 = false;
+        let screenShake = 0;
+        let isVictorious = false;
+        
+        // Аудио контекст
+        let audioCtx = null;
+        let engineOscillator = null;
+        let engineGain = null;
+
+        // Инициализация Web Audio API (вызывается по клику, чтобы обойти блокировку браузеров)
+        function initAudio() {
+            try {
+                if (!audioCtx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    audioCtx = new AudioContext();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+            } catch (e) {
+                console.warn("Web Audio API не поддерживается", e);
+            }
+        }
+
+        // Гудение мотора
+        function startEngineSound() {
+            try {
+                if (!audioCtx) return;
+                if (engineOscillator) return;
+                
+                engineOscillator = audioCtx.createOscillator();
+                engineOscillator.type = 'sawtooth';
+                engineOscillator.frequency.value = 50;
+                
+                engineGain = audioCtx.createGain();
+                engineGain.gain.value = 0.05; // Тихий гул
+                
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 250;
+                
+                engineOscillator.connect(filter);
+                filter.connect(engineGain);
+                engineGain.connect(audioCtx.destination);
+                
+                engineOscillator.start();
+            } catch (e) {}
+        }
+
+        // Изменение звука мотора от скорости
+        function updateEngineSound(speed) {
+            if (engineOscillator) {
+                engineOscillator.frequency.value = 30 + (speed * 4);
+            }
+        }
+
+        // Остановка звука мотора
+        function stopEngineSound() {
+            try {
+                if (engineGain) {
+                    engineGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+                    setTimeout(() => {
+                        if (engineOscillator) {
+                            engineOscillator.stop();
+                            engineOscillator.disconnect();
+                            engineOscillator = null;
+                            engineGain = null;
+                        }
+                    }, 500);
+                }
+            } catch (e) {}
+        }
+
+        // Звук взрыва (белый шум)
+        function playExplosionSound() {
+            try {
+                if (!audioCtx) return;
+                const bufferSize = audioCtx.sampleRate * 1.5;
+                const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1; 
+                }
+                
+                const noise = audioCtx.createBufferSource();
+                noise.buffer = buffer;
+                
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 800; 
+
+                const gain = audioCtx.createGain();
+                gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 1.0);
+                
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                noise.start();
+            } catch(e) {}
+        }
+
+        // Класс частиц дыма
+        class SmokeParticle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 6 + 3;
+                this.vx = -gameSpeed * 0.4 - Math.random() * 2;
+                this.vy = -Math.random() * 1.5 - 0.5;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.03 + 0.01;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.size += 0.3;
+                this.life -= this.decay;
+            }
+            draw() {
+                ctx.save();
+                ctx.fillStyle = `rgba(200, 255, 255, ${this.life * 0.4})`; // Светло-циановый дым
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // Класс осколков взрыва
+        class ExplosionParticle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 15 + 2;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.size = Math.random() * 5 + 2;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.03 + 0.01;
+                const colors = ['#ff0055', '#ffaa00', '#ffffff', '#00ffff'];
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= this.decay;
+            }
+            draw() {
+                ctx.save();
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // Физика и размеры
+        let groundY = 0;
+        const gravity = 0.6;
+
+        // Состояние ввода
+        const keys = {
+            jump: false,
+            duck: false
+        };
+
+        // Изменение размеров холста
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            groundY = canvas.height - canvas.height * 0.2; // Земля на 20% от низа
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Класс Автомобиля (Игрока)
+        class Car {
+            constructor() {
+                // Используем глобальные размеры, которые могли быть обновлены после загрузки изображения
+                this.normalWidth = carNormalWidth;
+                this.normalHeight = carNormalHeight;
+                this.duckHeight = carDuckHeight;
+                
+                this.width = this.normalWidth;
+                this.height = this.normalHeight;
+                
+                this.x = canvas.width * 0.1; // Отступ слева
+                this.y = groundY - this.height;
+                this.vy = 0;
+                
+                this.jumpStrength = -13;
+                this.isGrounded = false;
+                this.isDucking = false;
+            }
+
+            update() {
+                // Приседание
+                if (keys.duck) {
+                    this.isDucking = true;
+                    this.height = this.duckHeight;
+                } else {
+                    this.isDucking = false;
+                    this.height = this.normalHeight;
+                }
+
+                // Гравитация и движение
+                this.vy += gravity;
+                this.y += this.vy;
+
+                // Коллизия с землей
+                // Смещаем машину вниз на 30% ее высоты, чтобы компенсировать пустые поля на картинке
+                let currentGroundY = groundY - this.height + (this.height * 0.3);
+                if (this.y >= currentGroundY) {
+                    this.y = currentGroundY;
+                    this.vy = 0;
+                    this.isGrounded = true;
+                } else {
+                    this.isGrounded = false;
+                }
+
+                // Прыжок
+                if (keys.jump && this.isGrounded && !this.isDucking) {
+                    this.vy = this.jumpStrength;
+                    this.isGrounded = false;
+                }
+            }
+
+            draw() {
+                ctx.save();
+                
+                // Отрисовка обработанного изображения (без фона) с сохранением вычисленных пропорций
+                ctx.drawImage(
+                    processedCarCanvas, 
+                    0, // sx (начало обрезки по X)
+                    0, // sy (начало обрезки по Y)
+                    carImage.naturalWidth, // sWidth (используем натуральную ширину изображения)
+                    carImage.naturalHeight, // sHeight (используем натуральную высоту изображения)
+                    this.x, 
+                    this.y, 
+                    this.width, 
+                    this.height
+                );
+
+                ctx.restore();
+            }
+        }
+
+        // Класс Препятствий
+        class Obstacle {
+            constructor(type) {
+                this.type = type; // 'ground' или 'air'
+                this.x = canvas.width;
+                this.passed = false;
+
+                if (this.type === 'ground') {
+                    // Наземные препятствия (Треугольники/Шипы)
+                    this.width = 30 + Math.random() * 20;
+                    this.height = 40 + Math.random() * 30;
+                    this.y = groundY - this.height;
+                    this.color = '#ff0055'; // Неоновый красный/розовый
+                } else {
+                    // Воздушные препятствия (Парящие блоки)
+                    this.width = 60 + Math.random() * 40;
+                    this.height = 25;
+                    // Опускаем препятствие, так как физически машина теперь ниже
+                    this.y = groundY - (carNormalHeight * 0.7) - 20 - Math.random() * 10;
+                    this.color = '#ffaa00'; // Неоновый желтый/оранжевый
+                }
+            }
+
+            update() {
+                this.x -= gameSpeed;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.strokeStyle = this.color;
+                ctx.fillStyle = 'rgba(0,0,0,0.8)';
+                ctx.lineWidth = 3;
+
+                ctx.beginPath();
+                if (this.type === 'ground') {
+                    // Рисуем шип
+                    ctx.moveTo(this.x, this.y + this.height);
+                    ctx.lineTo(this.x + this.width / 2, this.y);
+                    ctx.lineTo(this.x + this.width, this.y + this.height);
+                } else {
+                    // Рисуем парящий блок
+                    ctx.rect(this.x, this.y, this.width, this.height);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                // Внутренние линии для стиля
+                if (this.type === 'air') {
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, this.y + this.height/2);
+                    ctx.lineTo(this.x + this.width, this.y + this.height/2);
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        // Класс Фона (Сетка киберпанка)
+        class Background {
+            constructor() {
+                this.gridSize = 50;
+                this.offset = 0;
+            }
+            update() {
+                this.offset -= gameSpeed * 0.5; // Параллакс эффект (фон движется медленнее)
+                if (this.offset <= -this.gridSize) {
+                    this.offset = 0;
+                }
+            }
+            draw() {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255, 0, 255, 0.2)'; // Тусклый пурпурный для сетки
+                ctx.lineWidth = 2;
+                ctx.shadowBlur = 5;
+                ctx.shadowColor = '#ff00ff';
+
+                // Линия горизонта/земли
+                ctx.beginPath();
+                ctx.moveTo(0, groundY);
+                ctx.lineTo(canvas.width, groundY);
+                ctx.strokeStyle = '#00ffff'; // Циановая земля
+                ctx.shadowColor = '#00ffff';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+
+                // Вертикальные линии сетки (движутся)
+                ctx.strokeStyle = 'rgba(255, 0, 255, 0.3)';
+                ctx.lineWidth = 1;
+                for (let i = this.offset; i < canvas.width; i += this.gridSize) {
+                    if (i > 0) {
+                        ctx.beginPath();
+                        ctx.moveTo(i, groundY);
+                        // Имитация перспективы
+                        ctx.lineTo(i - 100, canvas.height);
+                        ctx.stroke();
+                    }
+                }
+
+                // Горизонтальные линии сетки (статичные на земле для перспективы)
+                let hOffset = 20;
+                for(let i=0; i<5; i++) {
+                     ctx.beginPath();
+                     ctx.moveTo(0, groundY + hOffset);
+                     ctx.lineTo(canvas.width, groundY + hOffset);
+                     ctx.stroke();
+                     hOffset *= 1.6; // Увеличиваем расстояние между линиями
+                }
+
+                ctx.restore();
+            }
+        }
+
+        let car;
+        let obstacles = [];
+        let background;
+        let nextSpawnTime = 0;
+
+        // Инициализация начала игры
+        function initGame() {
+            initAudio(); // Инициализируем аудио при клике
+            startEngineSound(); // Запускаем звук мотора
+
+            // Создаем новый объект машины, который подхватит актуальные размеры
+            car = new Car();
+            background = new Background();
+            obstacles = [];
+            smokeParticles = [];
+            explosionParticles = [];
+            score = 0;
+            frames = 0;
+            gameSpeed = baseSpeed;
+            isPlaying = true;
+            isCrashed = false;
+            isVictorious = false;
+            hasShook67 = false;
+            screenShake = 0;
+            nextSpawnTime = 60; // Кадры до первого препятствия
+
+            // Восстанавливаем стиль текста меню на случай рестарта после победы/проигрыша
+            titleText.className = "text-5xl md:text-7xl font-black text-cyan-400 mb-2 drop-shadow-[0_0_15px_rgba(0,255,255,1)]";
+            titleText.innerText = "NEON RUNNER";
+            gameOverScore.innerHTML = "Счет: <span id='finalScore'>0</span>";
+
+            scoreDisplay.innerText = score;
+            overlay.classList.add('hidden');
+            controlsHint.classList.remove('hidden');
+
+            // Сбрасываем клавиши, чтобы не было залипания при перезапуске
+            keys.jump = false;
+            keys.duck = false;
+
+            if (animationId) cancelAnimationFrame(animationId);
+            gameLoop();
+        }
+
+        // Момент столкновения (Взрыв)
+        function triggerCrash() {
+            isPlaying = false;
+            isCrashed = true;
+            
+            stopEngineSound();
+            playExplosionSound();
+
+            // Создаем осколки взрыва в центре машины
+            for(let i=0; i<80; i++) {
+                explosionParticles.push(new ExplosionParticle(car.x + car.width/2, car.y + car.height/2));
+            }
+
+            // Ждем 1 секунду перед показом меню
+            setTimeout(showGameOverMenu, 1000);
+        }
+
+        // Момент победы
+        function gameWon() {
+            isPlaying = false;
+            isVictorious = true;
+            
+            stopEngineSound();
+
+            if (score > highScore) {
+                highScore = Math.floor(score);
+                highScoreDisplay.innerText = highScore;
+            }
+            
+            titleText.innerText = "ПОБЕДА!";
+            titleText.className = "text-5xl md:text-7xl font-black text-green-400 mb-2 drop-shadow-[0_0_15px_rgba(0,255,0,1)]";
+            
+            gameOverScore.innerHTML = "Вы прошли игру!<br>Счет: <span id='finalScore'>" + Math.floor(score) + "</span>";
+            gameOverScore.classList.remove('hidden');
+            startBtn.innerText = "ИГРАТЬ СНОВА";
+            overlay.classList.remove('hidden');
+            controlsHint.classList.add('hidden');
+        }
+
+        // Показ меню конца игры
+        function showGameOverMenu() {
+            if (isVictorious) return; // Если уже победили, не показываем экран аварии
+            isCrashed = false; // Останавливаем анимацию взрыва
+            
+            if (score > highScore) {
+                highScore = Math.floor(score);
+                highScoreDisplay.innerText = highScore;
+            }
+            
+            titleText.innerText = "АВАРИЯ";
+            titleText.className = "text-5xl md:text-7xl font-black text-red-500 mb-2 drop-shadow-[0_0_15px_rgba(255,0,0,1)]";
+            
+            gameOverScore.innerHTML = "Счет: <span id='finalScore'>" + Math.floor(score) + "</span>";
+            gameOverScore.classList.remove('hidden');
+            startBtn.innerText = "РЕСТАРТ";
+            overlay.classList.remove('hidden');
+            controlsHint.classList.add('hidden');
+        }
+
+        // Проверка столкновений (AABB)
+        function checkCollision(rect1, rect2) {
+            // Уменьшаем хитбокс машины, так как у картинки есть прозрачные поля вокруг
+            const toleranceX = rect1.width * 0.15; // Срезаем по 15% ширины по бокам
+            const toleranceY = rect1.height * 0.15; // Срезаем 15% высоты (дополнительно)
+            
+            return (
+                rect1.x + toleranceX < rect2.x + rect2.width &&
+                rect1.x + rect1.width - toleranceX > rect2.x &&
+                rect1.y + toleranceY < rect2.y + rect2.height &&
+                rect1.y + rect1.height - toleranceY > rect2.y
+            );
+        }
+
+        // Главный игровой цикл
+        function gameLoop() {
+            // Если игра закончилась полностью (видим меню) - останавливаем рендер
+            if (!isPlaying && !isCrashed && !isVictorious) return;
+
+            // Проверка победы (1000 очков)
+            if (isPlaying && score >= 1000) {
+                gameWon();
+                return;
+            }
+
+            // Настройка тряски камеры
+            if (isPlaying) {
+                if (score >= 670) {
+                    screenShake = 12; // Постоянная сильная тряска
+                } else if (score >= 67 && !hasShook67) {
+                    screenShake = 25; // Одноразовая сильная тряска (которая начнет затухать)
+                    hasShook67 = true;
+                }
+            }
+
+            // Очистка холста полупрозрачным черным для создания шлейфов (эффект движения)
+            ctx.fillStyle = 'rgba(5, 1, 10, 0.6)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Применяем трансформацию для тряски экрана
+            let dx = (Math.random() - 0.5) * screenShake;
+            let dy = (Math.random() - 0.5) * screenShake;
+            
+            ctx.save();
+            if (screenShake > 0) {
+                ctx.translate(dx, dy);
+            }
+
+            // Обновление и отрисовка фона (фон замирает при взрыве)
+            if (isPlaying) {
+                background.update();
+            }
+            background.draw();
+
+            if (isPlaying) {
+                // Сложность (увеличение скорости)
+                gameSpeed += 0.002;
+                score += gameSpeed * 0.006; // Начисление очков замедлено
+                scoreDisplay.innerText = Math.floor(score);
+                updateEngineSound(gameSpeed);
+
+                // Генерация дыма (только когда машина едет по земле)
+                if (frames % 2 === 0 && car.isGrounded) {
+                    // Сместили вылет дыма выше (-35 пикселей)
+                    smokeParticles.push(new SmokeParticle(car.x + 10, car.y + car.height - 35));
+                }
+
+                // Генерация препятствий
+                if (frames > nextSpawnTime) {
+                    const type = Math.random() > 0.5 ? 'ground' : 'air';
+                    obstacles.push(new Obstacle(type));
+                    
+                    // Рассчитываем время до следующего спавна (зависит от скорости)
+                    const minFrames = Math.max(40, 100 - gameSpeed * 5);
+                    const maxFrames = Math.max(80, 180 - gameSpeed * 5);
+                    nextSpawnTime = frames + minFrames + Math.random() * (maxFrames - minFrames);
+                }
+            }
+
+            // Обновление и отрисовка препятствий
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                if (isPlaying) obs.update();
+                obs.draw();
+
+                // Проверка столкновения
+                if (isPlaying && checkCollision(car, obs)) {
+                    triggerCrash();
+                }
+
+                // Удаление пройденных препятствий
+                if (obs.x + obs.width < 0) {
+                    obstacles.splice(i, 1);
+                }
+            }
+
+            // Отрисовка частиц дыма выхлопа
+            for (let i = smokeParticles.length - 1; i >= 0; i--) {
+                smokeParticles[i].update();
+                smokeParticles[i].draw();
+                if (smokeParticles[i].life <= 0) {
+                    smokeParticles.splice(i, 1);
+                }
+            }
+
+            // Обновление и отрисовка машины (машина исчезает в момент взрыва)
+            if (!isCrashed) {
+                car.update();
+                car.draw();
+            }
+
+            // Отрисовка осколков взрыва
+            if (isCrashed) {
+                for (let i = explosionParticles.length - 1; i >= 0; i--) {
+                    explosionParticles[i].update();
+                    explosionParticles[i].draw();
+                    if (explosionParticles[i].life <= 0) {
+                        explosionParticles.splice(i, 1);
+                    }
+                }
+            }
+
+            ctx.restore(); // Сбрасываем смещение холста от тряски
+
+            // Затухание эффекта тряски
+            screenShake *= 0.9;
+            if (screenShake < 0.5) screenShake = 0;
+
+            if (isPlaying) {
+                frames++;
+            }
+            
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        // --- УПРАВЛЕНИЕ --- //
+
+        // Клавиатура
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+                if(!isPlaying && !overlay.classList.contains('hidden')) {
+                    initGame(); // Старт по пробелу
+                } else if (isPlaying) {
+                    keys.jump = true;
+                }
+            }
+            if ((e.code === 'ArrowDown' || e.code === 'KeyS') && isPlaying) {
+                keys.duck = true;
+                keys.jump = false; // Отменяем прыжок при приседании
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+                keys.jump = false;
+            }
+            if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+                keys.duck = false;
+            }
+        });
+
+        // Сенсорное управление (Универсальное)
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // Предотвращаем скролл и зум
+            if (!isPlaying) return; // Игнорируем нажатия во время взрыва
+            
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                // Правая половина экрана - прыжок, левая - присесть
+                if (touch.clientX > window.innerWidth / 2) {
+                    keys.jump = true;
+                } else {
+                    keys.duck = true;
+                    keys.jump = false;
+                }
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            // Сбрасываем флаги в зависимости от того, с какой стороны убрали палец
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const touch = e.changedTouches[i];
+                if (touch.clientX > window.innerWidth / 2) {
+                    keys.jump = false;
+                } else {
+                    keys.duck = false;
+                }
+            }
+        }, { passive: false });
+
+        // Отмена тач-событий если палец ушел за пределы (на всякий случай)
+        canvas.addEventListener('touchcancel', () => {
+            keys.jump = false;
+            keys.duck = false;
+        });
+
+        // Кнопка старта
+        startBtn.addEventListener('click', initGame);
+
+        // Отрисуем первый кадр для фона до начала игры
+        background = new Background();
+        background.draw();
+
+    </script>
+</body>
+</html>
